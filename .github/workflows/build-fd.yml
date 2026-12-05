@@ -32,4 +32,4 @@ jobs:
           context: fd
           push: true
           tags: |
-            ghcr.io/${{ steps.lc.outputs.owner }}/minimax-h3-worker:fd-v5
+            ghcr.io/${{ steps.lc.outputs.owner }}/minimax-h3-worker:fd-v6

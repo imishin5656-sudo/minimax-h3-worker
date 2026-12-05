@@ -92,7 +92,7 @@ def _census(base):
     return " | ".join(parts)[:3500]
 
 
-def ensure_checkpoint(ckpt_name, version_id):
+def ensure_checkpoint(ckpt_name, version_id, dl_url=""):
     dirs = folder_paths.get_folder_paths("checkpoints")
     base = dirs[0]
     target = os.path.join(base, ckpt_name)
@@ -116,13 +116,23 @@ def ensure_checkpoint(ckpt_name, version_id):
             "mt85_ensure: insufficient volume space at %s: free=%d bytes, "
             "need=%d bytes for %s" % (base, usage.free, min_size, ckpt_name))
     vid = version_id or ROTATION.get(ckpt_name, (0, 0))[0]
-    if not vid:
+    if not vid and not dl_url:
         raise RuntimeError("mt85_ensure: no Civitai version id for %s" % ckpt_name)
-    url = "https://civitai.com/api/download/models/%d" % vid
+    if dl_url:
+        # fd-v6: per-job signed download URL (issued on the runner side
+        # with the Civitai credential; the key itself never reaches the
+        # worker). Required for login-gated (download-auth) models,
+        # whose plain URL returns a login page instead of the file.
+        url = dl_url
+        print("[mt85_ensure] downloading %s via signed url" % ckpt_name,
+              flush=True)
+    else:
+        url = "https://civitai.com/api/download/models/%d" % vid
+        print("[mt85_ensure] downloading %s (version %d)" % (url, vid),
+              flush=True)
     tmp = target + ".part"
     if os.path.exists(tmp):
         os.remove(tmp)
-    print("[mt85_ensure] downloading %s (version %d)" % (url, vid), flush=True)
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     try:
         with urllib.request.urlopen(req, timeout=300) as r, open(tmp, "wb") as f:
@@ -150,6 +160,8 @@ class MT85EnsureCheckpoint:
         return {"required": {
             "ckpt_name": ("STRING", {"default": ""}),
             "version_id": ("INT", {"default": 0, "min": 0, "max": 99999999}),
+        }, "optional": {
+            "dl_url": ("STRING", {"default": ""}),
         }}
 
     RETURN_TYPES = ("STRING",)
@@ -157,8 +169,8 @@ class MT85EnsureCheckpoint:
     FUNCTION = "ensure"
     CATEGORY = "mt85"
 
-    def ensure(self, ckpt_name, version_id):
-        ensure_checkpoint(ckpt_name, version_id)
+    def ensure(self, ckpt_name, version_id, dl_url=""):
+        ensure_checkpoint(ckpt_name, version_id, dl_url)
         return (ckpt_name,)
 
 
@@ -168,14 +180,16 @@ class MT85LoadCheckpoint:
         return {"required": {
             "ckpt_name": ("STRING", {"default": ""}),
             "version_id": ("INT", {"default": 0, "min": 0, "max": 99999999}),
+        }, "optional": {
+            "dl_url": ("STRING", {"default": ""}),
         }}
 
     RETURN_TYPES = ("MODEL", "CLIP", "VAE")
     FUNCTION = "load"
     CATEGORY = "mt85"
 
-    def load(self, ckpt_name, version_id):
-        path = ensure_checkpoint(ckpt_name, version_id)
+    def load(self, ckpt_name, version_id, dl_url=""):
+        path = ensure_checkpoint(ckpt_name, version_id, dl_url)
         out = comfy.sd.load_checkpoint_guess_config(
             path, output_vae=True, output_clip=True,
             embedding_directory=folder_paths.get_folder_paths("embeddings"))
