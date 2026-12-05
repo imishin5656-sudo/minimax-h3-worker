@@ -52,6 +52,46 @@ ROTATION = {
 KEEP = {"UnholyDesireMixSinisterAesthetic_V9_Illustrious.safetensors"}
 
 
+def _census(base):
+    """Compact volume census for failure diagnostics (the exception
+    message is the only channel back from a serverless worker)."""
+    import shutil
+    parts = []
+    try:
+        u = shutil.disk_usage(base)
+        parts.append("disk_usage(%s) total=%d free=%d" % (base, u.total, u.free))
+    except Exception as e:
+        parts.append("disk_usage err %s" % e)
+    vol = "/runpod-volume"
+    try:
+        for name in sorted(os.listdir(vol)):
+            p = os.path.join(vol, name)
+            total = 0
+            if os.path.isdir(p):
+                for root, _dirs, files in os.walk(p):
+                    for fn in files:
+                        try:
+                            total += os.path.getsize(os.path.join(root, fn))
+                        except OSError:
+                            pass
+            else:
+                total = os.path.getsize(p)
+            parts.append("%s=%d" % (name, total))
+    except Exception as e:
+        parts.append("vol list err %s" % e)
+    try:
+        items = []
+        for fn in sorted(os.listdir(base)):
+            try:
+                items.append("%s:%d" % (fn, os.path.getsize(os.path.join(base, fn))))
+            except OSError:
+                items.append(fn + ":?")
+        parts.append("checkpoints[" + ", ".join(items) + "]")
+    except Exception as e:
+        parts.append("ckpt list err %s" % e)
+    return " | ".join(parts)[:3500]
+
+
 def ensure_checkpoint(ckpt_name, version_id):
     dirs = folder_paths.get_folder_paths("checkpoints")
     base = dirs[0]
@@ -84,12 +124,16 @@ def ensure_checkpoint(ckpt_name, version_id):
         os.remove(tmp)
     print("[mt85_ensure] downloading %s (version %d)" % (url, vid), flush=True)
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=300) as r, open(tmp, "wb") as f:
-        while True:
-            chunk = r.read(1 << 20)
-            if not chunk:
-                break
-            f.write(chunk)
+    try:
+        with urllib.request.urlopen(req, timeout=300) as r, open(tmp, "wb") as f:
+            while True:
+                chunk = r.read(1 << 20)
+                if not chunk:
+                    break
+                f.write(chunk)
+    except OSError as e:
+        raise RuntimeError("mt85_ensure download failed: %s | census: %s"
+                           % (e, _census(base)))
     size = os.path.getsize(tmp)
     print("[mt85_ensure] downloaded %d bytes -> %s" % (size, ckpt_name), flush=True)
     if size < min_size:
