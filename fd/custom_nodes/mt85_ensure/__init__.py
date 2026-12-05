@@ -67,6 +67,14 @@ def ensure_checkpoint(ckpt_name, version_id):
     if os.path.exists(target) and os.path.getsize(target) >= min_size:
         print("[mt85_ensure] present: %s" % ckpt_name, flush=True)
         return target
+    import shutil
+    usage = shutil.disk_usage(base)
+    print("[mt85_ensure] disk at %s: total=%d free=%d need=%d"
+          % (base, usage.total, usage.free, min_size), flush=True)
+    if usage.free < min_size + 500_000_000:
+        raise RuntimeError(
+            "mt85_ensure: insufficient volume space at %s: free=%d bytes, "
+            "need=%d bytes for %s" % (base, usage.free, min_size, ckpt_name))
     vid = version_id or ROTATION.get(ckpt_name, (0, 0))[0]
     if not vid:
         raise RuntimeError("mt85_ensure: no Civitai version id for %s" % ckpt_name)
