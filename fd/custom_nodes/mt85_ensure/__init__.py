@@ -182,11 +182,161 @@ class MT85LoadCheckpoint:
         return out[:3]
 
 
+VOL = "/runpod-volume"
+# Top-level entries the maintenance node must never delete or move.
+PROTECTED_TOP = {"runpod-slim", "models", "outputs"}
+
+
+def _fail(msg):
+    raise RuntimeError("MT85MAINT " + msg[:3200])
+
+
+def _dir_stats(path):
+    total = 0
+    count = 0
+    by_ext = {}
+    for root, _dirs, files in os.walk(path):
+        for fn in files:
+            p = os.path.join(root, fn)
+            try:
+                sz = os.path.getsize(p)
+            except OSError:
+                continue
+            total += sz
+            count += 1
+            ext = os.path.splitext(fn)[1].lower() or "(none)"
+            e = by_ext.setdefault(ext, [0, 0])
+            e[0] += 1
+            e[1] += sz
+    return total, count, by_ext
+
+
+def _survey(target):
+    import hashlib
+    path = os.path.join(VOL, target)
+    if not os.path.isdir(path):
+        _fail("survey: not a dir: %s" % path)
+    total, count, by_ext = _dir_stats(path)
+    parts = ["survey %s total=%d files=%d" % (target, total, count)]
+    parts.append("ext: " + ", ".join(
+        "%s=%dx%d" % (k, v[0], v[1]) for k, v in sorted(by_ext.items())))
+    weights = []
+    for root, _dirs, files in os.walk(path):
+        for fn in sorted(files):
+            if fn.endswith(".safetensors"):
+                p = os.path.join(root, fn)
+                h = hashlib.sha256()
+                with open(p, "rb") as f:
+                    while True:
+                        chunk = f.read(1 << 22)
+                        if not chunk:
+                            break
+                        h.update(chunk)
+                weights.append("%s %d %s" % (
+                    os.path.relpath(p, path), os.path.getsize(p),
+                    h.hexdigest()))
+    parts.append("safetensors=%d" % len(weights))
+    parts.extend(weights)
+    _fail(" | ".join(parts))
+
+
+def _diskfree():
+    import shutil
+    u = shutil.disk_usage(VOL)
+    parts = ["diskfree total=%d free=%d used=%d" % (u.total, u.free, u.used)]
+    for name in sorted(os.listdir(VOL)):
+        p = os.path.join(VOL, name)
+        if os.path.isdir(p):
+            t, c, _e = _dir_stats(p)
+            parts.append("%s=%d(%d files)" % (name, t, c))
+        else:
+            parts.append("%s=%d(file)" % (name, os.path.getsize(p)))
+    _fail(" | ".join(parts))
+
+
+def _check_rel(rel):
+    rel = rel.strip("/")
+    if not rel or rel.startswith("..") or "/../" in rel:
+        _fail("bad path: %r" % rel)
+    top = rel.split("/")[0]
+    if top in PROTECTED_TOP:
+        _fail("protected top-level: %s" % top)
+    return rel
+
+
+def _delete(rel, confirm):
+    if confirm != "DELETE":
+        _fail("delete requires confirm=DELETE")
+    rel = _check_rel(rel)
+    path = os.path.join(VOL, rel)
+    if not os.path.exists(path):
+        _fail("delete: missing: %s" % rel)
+    import shutil
+    if os.path.isdir(path):
+        t, c, _e = _dir_stats(path)
+        shutil.rmtree(path)
+    else:
+        t = os.path.getsize(path)
+        c = 1
+        os.remove(path)
+    u = shutil.disk_usage(VOL)
+    _fail("deleted %s bytes=%d files=%d free_after=%d" % (rel, t, c, u.free))
+
+
+def _move(rel_src, rel_dst, confirm):
+    if confirm != "MOVE":
+        _fail("move requires confirm=MOVE")
+    src = _check_rel(rel_src)
+    dst = rel_dst.strip("/")
+    if not dst or dst.startswith(".."):
+        _fail("bad dst: %r" % rel_dst)
+    import shutil
+    sp = os.path.join(VOL, src)
+    dp = os.path.join(VOL, dst)
+    if not os.path.exists(sp):
+        _fail("move: missing src: %s" % src)
+    os.makedirs(os.path.dirname(dp), exist_ok=True)
+    shutil.move(sp, dp)
+    u = shutil.disk_usage(VOL)
+    _fail("moved %s -> %s free=%d" % (src, dst, u.free))
+
+
+class MT85VolumeMaint:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {
+            "action": ("STRING", {"default": "diskfree"}),
+            "target": ("STRING", {"default": ""}),
+            "extra": ("STRING", {"default": ""}),
+            "confirm": ("STRING", {"default": ""}),
+        }}
+
+    RETURN_TYPES = ()
+    FUNCTION = "run"
+    CATEGORY = "mt85"
+    OUTPUT_NODE = True
+
+    def run(self, action, target, extra, confirm):
+        if action == "survey":
+            _survey(target)
+        elif action == "diskfree":
+            _diskfree()
+        elif action == "delete":
+            _delete(target, confirm)
+        elif action == "move":
+            _move(target, extra, confirm)
+        else:
+            _fail("unknown action: %s" % action)
+        return ()
+
+
 NODE_CLASS_MAPPINGS = {
     "MT85EnsureCheckpoint": MT85EnsureCheckpoint,
     "MT85LoadCheckpoint": MT85LoadCheckpoint,
+    "MT85VolumeMaint": MT85VolumeMaint,
 }
 NODE_DISPLAY_NAME_MAPPINGS = {
     "MT85EnsureCheckpoint": "MT85 Ensure Checkpoint (Civitai)",
     "MT85LoadCheckpoint": "MT85 Load Checkpoint (Civitai)",
+    "MT85VolumeMaint": "MT85 Volume Maintenance",
 }

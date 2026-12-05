@@ -15,7 +15,8 @@ jobs:
     steps:
       - name: Free disk space
         run: |
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" /usr/local/graalvm /usr/local/share/powershell /usr/local/share/chromium /usr/local/lib/node_modules
+          sudo docker image prune --all --force || true
           df -h
       - uses: actions/checkout@v4
       - name: Compute lowercase owner
@@ -31,4 +32,4 @@ jobs:
           context: fd
           push: true
           tags: |
-            ghcr.io/${{ steps.lc.outputs.owner }}/minimax-h3-worker:fd-v4
+            ghcr.io/${{ steps.lc.outputs.owner }}/minimax-h3-worker:fd-v5

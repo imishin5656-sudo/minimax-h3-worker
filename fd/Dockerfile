@@ -1,13 +1,14 @@
-# modeltest85 worker: ComfyUI + FaceDetailer (Impact-Pack) for RunPod Serverless.
+# modeltest85 worker fd-v5: ComfyUI + FaceDetailer (Impact-Pack) for
+# RunPod Serverless, plus the MT85VolumeMaint node (volume survey /
+# delete / move inside the serverless worker; no Pod involved).
 # Base: official RunPod ComfyUI worker (same base as minimax-h3-worker).
 # Adds:
 #  - ComfyUI-Impact-Pack (FaceDetailer) + ComfyUI-Impact-Subpack
 #    (UltralyticsDetectorProvider), pinned commits
 #  - face_yolov8m.pt detector baked into the image (ultralytics/bbox)
-#  - mt85_ensure custom node: downloads a checkpoint from Civitai into
-#    the network-volume checkpoints dir at job time (rotation: removes
-#    the other test checkpoints first), so model placement happens
-#    entirely inside the serverless worker. No Pod involved.
+#  - mt85_ensure custom nodes: checkpoint download from Civitai into
+#    the network-volume checkpoints dir at job time (rotation), and
+#    volume maintenance actions.
 # Models live on the network volume (checkpoints etc. symlinked).
 FROM runpod/worker-comfyui:5.10.0-base
 
